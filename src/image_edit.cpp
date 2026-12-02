@@ -414,96 +414,52 @@ static void box_blur_vertical(uint8_t* src, uint8_t* dst, int w, int h,
 }
 
 // ============================================================================
-// Blur filter
+// Pixel filters
+//
+// Each filter works in place on decoded pixels, so the exported single-filter
+// functions and image_edit_apply_chain share the exact same pixel code.
 // ============================================================================
 
-FFI_EXPORT int image_edit_blur(
-    const uint8_t* input_data,
-    int input_size,
-    int radius,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-    if (radius < 1) return EDIT_ERROR_INVALID_PARAM;
+#define REGION_PARAMS                                                  \
+    float region_top, float region_bottom, float region_left,          \
+    float region_right, float radial_cx, float radial_cy,              \
+    float radial_radius
+#define REGION_ARGS                                                    \
+    region_top, region_bottom, region_left, region_right, radial_cx,   \
+    radial_cy, radial_radius
 
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
+static const int BLUR_PASSES = 3;
+static const int SHARPEN_MIN_RADIUS = 1;
+static const int SHARPEN_MAX_RADIUS = 10;
 
+static int clamp_sharpen_radius(int radius) {
+    if (radius < SHARPEN_MIN_RADIUS) return SHARPEN_MIN_RADIUS;
+    if (radius > SHARPEN_MAX_RADIUS) return SHARPEN_MAX_RADIUS;
+    return radius;
+}
+
+// 3 passes of box blur for Gaussian approximation.
+static int blur_pixels(uint8_t* pixels, int w, int h, int channels,
+                       int radius, REGION_PARAMS) {
     int pixel_count = w * h * channels;
     uint8_t* tmp = (uint8_t*)malloc(pixel_count);
-    if (tmp == NULL) {
-        stbi_image_free(pixels);
-        return EDIT_ERROR_ALLOC_FAILED;
-    }
+    if (tmp == NULL) return EDIT_ERROR_ALLOC_FAILED;
 
-    // 3 passes of box blur for Gaussian approximation
-    for (int pass = 0; pass < 3; pass++) {
-        box_blur_horizontal(pixels, tmp, w, h, channels, radius,
-                            region_top, region_bottom, region_left, region_right,
-                            radial_cx, radial_cy, radial_radius);
-        box_blur_vertical(tmp, pixels, w, h, channels, radius,
-                          region_top, region_bottom, region_left, region_right,
-                          radial_cx, radial_cy, radial_radius);
+    for (int pass = 0; pass < BLUR_PASSES; pass++) {
+        box_blur_horizontal(pixels, tmp, w, h, channels, radius, REGION_ARGS);
+        box_blur_vertical(tmp, pixels, w, h, channels, radius, REGION_ARGS);
     }
 
     free(tmp);
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
+    return EDIT_SUCCESS;
 }
 
-// ============================================================================
-// Sepia filter
-// ============================================================================
-
-FFI_EXPORT int image_edit_sepia(
-    const uint8_t* input_data,
-    int input_size,
-    float intensity,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-
-    intensity = clampf(intensity, 0.0f, 1.0f);
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+// intensity must already be clamped to 0.0-1.0.
+static void sepia_pixels(uint8_t* pixels, int w, int h, int channels,
+                         float intensity, REGION_PARAMS) {
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             int r = pixels[idx];
@@ -519,47 +475,13 @@ FFI_EXPORT int image_edit_sepia(
             pixels[idx + 2] = (uint8_t)(b + (sb - b) * intensity);
         }
     }
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
 }
 
-// ============================================================================
-// Saturation filter
-// ============================================================================
-
-FFI_EXPORT int image_edit_saturation(
-    const uint8_t* input_data,
-    int input_size,
-    float factor,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+static void saturation_pixels(uint8_t* pixels, int w, int h, int channels,
+                              float factor, REGION_PARAMS) {
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             float r = pixels[idx];
@@ -573,51 +495,16 @@ FFI_EXPORT int image_edit_saturation(
             pixels[idx + 2] = (uint8_t)clamp255((int)(lum + factor * (b - lum)));
         }
     }
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
 }
 
-// ============================================================================
-// Brightness filter
-// ============================================================================
-
-FFI_EXPORT int image_edit_brightness(
-    const uint8_t* input_data,
-    int input_size,
-    float factor,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-
-    factor = clampf(factor, -1.0f, 1.0f);
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+// factor must already be clamped to -1.0-1.0.
+static void brightness_pixels(uint8_t* pixels, int w, int h, int channels,
+                              float factor, REGION_PARAMS) {
     int adjustment = (int)(factor * 255.0f);
 
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             pixels[idx]     = (uint8_t)clamp255(pixels[idx] + adjustment);
@@ -625,47 +512,13 @@ FFI_EXPORT int image_edit_brightness(
             pixels[idx + 2] = (uint8_t)clamp255(pixels[idx + 2] + adjustment);
         }
     }
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
 }
 
-// ============================================================================
-// Contrast filter
-// ============================================================================
-
-FFI_EXPORT int image_edit_contrast(
-    const uint8_t* input_data,
-    int input_size,
-    float factor,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+static void contrast_pixels(uint8_t* pixels, int w, int h, int channels,
+                            float factor, REGION_PARAMS) {
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             for (int c = 0; c < 3; c++) {
@@ -675,61 +528,25 @@ FFI_EXPORT int image_edit_contrast(
             }
         }
     }
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
 }
 
-// ============================================================================
-// Sharpen filter (unsharp mask)
-// ============================================================================
-
-FFI_EXPORT int image_edit_sharpen(
-    const uint8_t* input_data,
-    int input_size,
-    float amount,
-    int radius,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-    if (radius < 1) radius = 1;
-    if (radius > 10) radius = 10;
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+// Unsharp mask. radius must already be clamped with clamp_sharpen_radius.
+static int sharpen_pixels(uint8_t* pixels, int w, int h, int channels,
+                          float amount, int radius, REGION_PARAMS) {
     int pixel_count = w * h * channels;
 
-    // Create blurred copy for unsharp mask
     uint8_t* blurred = (uint8_t*)malloc(pixel_count);
     uint8_t* tmp = (uint8_t*)malloc(pixel_count);
     if (blurred == NULL || tmp == NULL) {
         free(blurred);
         free(tmp);
-        stbi_image_free(pixels);
         return EDIT_ERROR_ALLOC_FAILED;
     }
 
     memcpy(blurred, pixels, pixel_count);
 
     // Blur the copy (full image, region is applied only when compositing)
-    for (int pass = 0; pass < 3; pass++) {
+    for (int pass = 0; pass < BLUR_PASSES; pass++) {
         box_blur_horizontal(blurred, tmp, w, h, channels, radius,
                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         box_blur_vertical(tmp, blurred, w, h, channels, radius,
@@ -741,9 +558,7 @@ FFI_EXPORT int image_edit_sharpen(
     // Unsharp mask: result = original + amount * (original - blurred)
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             for (int c = 0; c < 3; c++) {
@@ -755,46 +570,14 @@ FFI_EXPORT int image_edit_sharpen(
     }
 
     free(blurred);
-
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
-                            output_data, output_size);
-    stbi_image_free(pixels);
-    return err;
+    return EDIT_SUCCESS;
 }
 
-// ============================================================================
-// Grayscale filter
-// ============================================================================
-
-FFI_EXPORT int image_edit_grayscale(
-    const uint8_t* input_data,
-    int input_size,
-    float region_top,
-    float region_bottom,
-    float region_left,
-    float region_right,
-    float radial_cx,
-    float radial_cy,
-    float radial_radius,
-    uint8_t** output_data,
-    int* output_size,
-    int quality
-) {
-    if (input_data == NULL || output_data == NULL || output_size == NULL) {
-        return EDIT_ERROR_NULL_INPUT;
-    }
-    if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;
-
-    int png_format = is_png(input_data, input_size);
-    int w, h, channels;
-    uint8_t* pixels = decode_image(input_data, input_size, &w, &h, &channels);
-    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED;
-
+static void grayscale_pixels(uint8_t* pixels, int w, int h, int channels,
+                             REGION_PARAMS) {
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            if (!in_region(x, y, w, h, region_top, region_bottom,
-                           region_left, region_right,
-                           radial_cx, radial_cy, radial_radius)) continue;
+            if (!in_region(x, y, w, h, REGION_ARGS)) continue;
 
             int idx = (y * w + x) * channels;
             float r = pixels[idx];
@@ -809,11 +592,291 @@ FFI_EXPORT int image_edit_grayscale(
             pixels[idx + 2] = gray;
         }
     }
+}
 
-    int err = encode_output(pixels, w, h, channels, png_format, quality,
+// Encodes pixels in the input's format and frees them, whatever the outcome.
+static int finish_edit(uint8_t* pixels, int w, int h, int channels,
+                       int png_format, int quality, int filter_result,
+                       uint8_t** output_data, int* output_size) {
+    int err = filter_result;
+    if (err == EDIT_SUCCESS) {
+        err = encode_output(pixels, w, h, channels, png_format, quality,
                             output_data, output_size);
+    }
     stbi_image_free(pixels);
     return err;
+}
+
+#define CHECK_EDIT_ARGS()                                              \
+    do {                                                               \
+        if (input_data == NULL || output_data == NULL ||               \
+            output_size == NULL) {                                     \
+            return EDIT_ERROR_NULL_INPUT;                              \
+        }                                                              \
+        if (input_size <= 0) return EDIT_ERROR_INVALID_DIMS;           \
+    } while (0)
+
+#define DECODE_OR_FAIL()                                               \
+    int png_format = is_png(input_data, input_size);                   \
+    int w, h, channels;                                                \
+    uint8_t* pixels = decode_image(input_data, input_size, &w, &h,     \
+                                   &channels);                         \
+    if (pixels == NULL) return EDIT_ERROR_DECODE_FAILED
+
+// ============================================================================
+// Blur filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_blur(
+    const uint8_t* input_data,
+    int input_size,
+    int radius,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+    if (radius < 1) return EDIT_ERROR_INVALID_PARAM;
+
+    DECODE_OR_FAIL();
+    int result = blur_pixels(pixels, w, h, channels, radius, REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality, result,
+                       output_data, output_size);
+}
+
+// ============================================================================
+// Sepia filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_sepia(
+    const uint8_t* input_data,
+    int input_size,
+    float intensity,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    sepia_pixels(pixels, w, h, channels, clampf(intensity, 0.0f, 1.0f),
+                 REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality,
+                       EDIT_SUCCESS, output_data, output_size);
+}
+
+// ============================================================================
+// Saturation filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_saturation(
+    const uint8_t* input_data,
+    int input_size,
+    float factor,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    saturation_pixels(pixels, w, h, channels, factor, REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality,
+                       EDIT_SUCCESS, output_data, output_size);
+}
+
+// ============================================================================
+// Brightness filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_brightness(
+    const uint8_t* input_data,
+    int input_size,
+    float factor,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    brightness_pixels(pixels, w, h, channels, clampf(factor, -1.0f, 1.0f),
+                      REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality,
+                       EDIT_SUCCESS, output_data, output_size);
+}
+
+// ============================================================================
+// Contrast filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_contrast(
+    const uint8_t* input_data,
+    int input_size,
+    float factor,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    contrast_pixels(pixels, w, h, channels, factor, REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality,
+                       EDIT_SUCCESS, output_data, output_size);
+}
+
+// ============================================================================
+// Sharpen filter (unsharp mask)
+// ============================================================================
+
+FFI_EXPORT int image_edit_sharpen(
+    const uint8_t* input_data,
+    int input_size,
+    float amount,
+    int radius,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    int result = sharpen_pixels(pixels, w, h, channels, amount,
+                                clamp_sharpen_radius(radius), REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality, result,
+                       output_data, output_size);
+}
+
+// ============================================================================
+// Grayscale filter
+// ============================================================================
+
+FFI_EXPORT int image_edit_grayscale(
+    const uint8_t* input_data,
+    int input_size,
+    REGION_PARAMS,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+
+    DECODE_OR_FAIL();
+    grayscale_pixels(pixels, w, h, channels, REGION_ARGS);
+    return finish_edit(pixels, w, h, channels, png_format, quality,
+                       EDIT_SUCCESS, output_data, output_size);
+}
+
+// ============================================================================
+// Filter chain (decode once, apply every filter, encode once)
+// ============================================================================
+
+static const float* chain_op_params(const float* op_params, int index) {
+    return op_params + (size_t)index * EDIT_CHAIN_PARAM_COUNT;
+}
+
+// Same parameter checks the single-filter functions make before decoding.
+static int check_chain_op(int op_type, const float* params) {
+    switch (op_type) {
+        case EDIT_OP_BLUR:
+            return (int)params[EDIT_CHAIN_PARAM_VALUE] < 1
+                       ? EDIT_ERROR_INVALID_PARAM
+                       : EDIT_SUCCESS;
+        case EDIT_OP_SEPIA:
+        case EDIT_OP_SATURATION:
+        case EDIT_OP_BRIGHTNESS:
+        case EDIT_OP_CONTRAST:
+        case EDIT_OP_SHARPEN:
+        case EDIT_OP_GRAYSCALE:
+            return EDIT_SUCCESS;
+        default:
+            return EDIT_ERROR_INVALID_PARAM;
+    }
+}
+
+static int apply_chain_op(uint8_t* pixels, int w, int h, int channels,
+                          int op_type, const float* params) {
+    float value = params[EDIT_CHAIN_PARAM_VALUE];
+    float region_top = params[EDIT_CHAIN_PARAM_REGION_TOP];
+    float region_bottom = params[EDIT_CHAIN_PARAM_REGION_BOTTOM];
+    float region_left = params[EDIT_CHAIN_PARAM_REGION_LEFT];
+    float region_right = params[EDIT_CHAIN_PARAM_REGION_RIGHT];
+    float radial_cx = params[EDIT_CHAIN_PARAM_RADIAL_CX];
+    float radial_cy = params[EDIT_CHAIN_PARAM_RADIAL_CY];
+    float radial_radius = params[EDIT_CHAIN_PARAM_RADIAL_RADIUS];
+
+    switch (op_type) {
+        case EDIT_OP_BLUR:
+            return blur_pixels(pixels, w, h, channels, (int)value,
+                               REGION_ARGS);
+        case EDIT_OP_SEPIA:
+            sepia_pixels(pixels, w, h, channels, clampf(value, 0.0f, 1.0f),
+                         REGION_ARGS);
+            return EDIT_SUCCESS;
+        case EDIT_OP_SATURATION:
+            saturation_pixels(pixels, w, h, channels, value, REGION_ARGS);
+            return EDIT_SUCCESS;
+        case EDIT_OP_BRIGHTNESS:
+            brightness_pixels(pixels, w, h, channels,
+                              clampf(value, -1.0f, 1.0f), REGION_ARGS);
+            return EDIT_SUCCESS;
+        case EDIT_OP_CONTRAST:
+            contrast_pixels(pixels, w, h, channels, value, REGION_ARGS);
+            return EDIT_SUCCESS;
+        case EDIT_OP_SHARPEN:
+            return sharpen_pixels(
+                pixels, w, h, channels, value,
+                clamp_sharpen_radius(
+                    (int)params[EDIT_CHAIN_PARAM_SHARPEN_RADIUS]),
+                REGION_ARGS);
+        case EDIT_OP_GRAYSCALE:
+            grayscale_pixels(pixels, w, h, channels, REGION_ARGS);
+            return EDIT_SUCCESS;
+        default:
+            return EDIT_ERROR_INVALID_PARAM;
+    }
+}
+
+FFI_EXPORT int image_edit_apply_chain(
+    const uint8_t* input_data,
+    int input_size,
+    const int32_t* op_types,
+    const float* op_params,
+    int op_count,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+) {
+    CHECK_EDIT_ARGS();
+    if (op_types == NULL || op_params == NULL) return EDIT_ERROR_NULL_INPUT;
+    if (op_count < 1 || op_count > EDIT_CHAIN_MAX_OPS) {
+        return EDIT_ERROR_INVALID_PARAM;
+    }
+
+    // Errors match running the filters one by one: the first filter checks
+    // its parameters before decoding, the others only after.
+    int err = check_chain_op(op_types[0], chain_op_params(op_params, 0));
+    if (err != EDIT_SUCCESS) return err;
+
+    DECODE_OR_FAIL();
+
+    for (int i = 1; i < op_count && err == EDIT_SUCCESS; i++) {
+        err = check_chain_op(op_types[i], chain_op_params(op_params, i));
+    }
+    for (int i = 0; i < op_count && err == EDIT_SUCCESS; i++) {
+        err = apply_chain_op(pixels, w, h, channels, op_types[i],
+                             chain_op_params(op_params, i));
+    }
+
+    return finish_edit(pixels, w, h, channels, png_format, quality, err,
+                       output_data, output_size);
 }
 
 // ============================================================================

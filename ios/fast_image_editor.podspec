@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version          = '0.1.0'
   s.summary          = 'Native image editing for Flutter with region-based effects'
   s.description      = 'High-performance native C image filters (blur, sepia, saturation, brightness, contrast, sharpen, grayscale) with region support'
-  s.homepage         = 'https://github.com/erykkruk/fast_image_editor'
+  s.homepage         = 'https://github.com/erykkruk/flutter_fast_image_editor'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }
   s.author           = { 'Eryk Kruk' => 'eryk@codigee.com' }
   s.source           = { :path => '.' }

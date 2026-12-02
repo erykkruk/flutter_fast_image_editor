@@ -6,7 +6,7 @@ Thank you for your interest in contributing! This guide will help you get starte
 
 ### Reporting Bugs
 
-1. Check [existing issues](https://github.com/erykkruk/fast_image_editor/issues) first
+1. Check [existing issues](https://github.com/erykkruk/flutter_fast_image_editor/issues) first
 2. Open a new issue using the **Bug Report** template
 3. Include: Flutter version, platform, minimal reproduction code, expected vs actual behavior
 
@@ -39,7 +39,7 @@ Thank you for your interest in contributing! This guide will help you get starte
 ## Development Setup
 
 ```bash
-git clone https://github.com/erykkruk/fast_image_editor.git
+git clone https://github.com/erykkruk/flutter_fast_image_editor.git
 cd fast_image_editor
 flutter pub get
 ```

@@ -8,6 +8,8 @@ void main() {
   final bindings = File('lib/src/native_bindings.dart').readAsStringSync();
   final header = File('src/image_edit.h').readAsStringSync();
   final implementation = File('src/image_edit.cpp').readAsStringSync();
+  final iosPlugin =
+      File('ios/Classes/FastImageEditorPlugin.swift').readAsStringSync();
   final lookedUpSymbols = RegExp(r"\.lookup<[^']*'(\w+)'")
       .allMatches(bindings)
       .map((match) => match.group(1)!)
@@ -24,6 +26,13 @@ void main() {
       expect(header, matches(declaration), reason: '$symbol not in the header');
       expect(implementation, matches(declaration),
           reason: '$symbol not in the implementation');
+    }
+  });
+
+  test('every symbol looked up from Dart is retained by the iOS plugin', () {
+    for (final symbol in lookedUpSymbols) {
+      expect(iosPlugin, matches(RegExp('\\b$symbol\\(')),
+          reason: '$symbol is not referenced in forceSymbolRetention');
     }
   });
 

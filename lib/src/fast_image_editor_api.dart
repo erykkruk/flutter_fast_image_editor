@@ -9,6 +9,7 @@ import 'package:flutter_bicubic_resize/flutter_bicubic_resize.dart'
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'chain_encoding.dart';
 import 'edit_operation.dart';
 import 'enums.dart';
 import 'exceptions.dart';
@@ -672,20 +673,104 @@ class FastImageEditor {
   /// first when there is one: everything after it then works on fewer
   /// pixels.
   ///
+  /// Set [fuseFilters] to `true` to run consecutive filters (everything but
+  /// [ResizeOperation]) in one native call that decodes once and encodes
+  /// once. Each filter produces the same pixels as on its own, so a PNG
+  /// result is byte-identical; a JPEG result skips the lossy re-encode
+  /// between filters, so it is closer to the original and, for a chain of
+  /// colour filters on a 12 MP photo, about 3x faster. The fused encode
+  /// uses the [EditOperation.quality] of the last filter in each run, the
+  /// value the final re-encode uses without fusing. A [ResizeOperation]
+  /// still decodes and encodes on its own. Off by default, so existing
+  /// output bytes do not change.
+  ///
+  /// ```dart
+  /// final edited = FastImageEditor.applyAll(
+  ///   bytes: photo,
+  ///   operations: vintage,
+  ///   fuseFilters: true,
+  /// );
+  /// ```
+  ///
   /// Throws whatever the failing operation throws, with nothing partially
   /// applied returned.
   static Uint8List applyAll({
     required Uint8List bytes,
     required List<EditOperation> operations,
+    bool fuseFilters = false,
   }) {
-    var current = bytes;
-    for (final operation in operations) {
-      current = operation.apply(current);
+    if (!fuseFilters) {
+      var current = bytes;
+      for (final operation in operations) {
+        current = operation.apply(current);
+      }
+      return current;
     }
+
+    var current = bytes;
+    final pending = <EditOperation>[];
+    void flush() {
+      if (pending.length == 1) {
+        current = pending.single.apply(current);
+      } else if (pending.isNotEmpty) {
+        current = _applyFused(current, pending);
+      }
+      pending.clear();
+    }
+
+    for (final operation in operations) {
+      if (operation is ResizeOperation) {
+        flush();
+        current = operation.apply(current);
+      } else {
+        pending.add(operation);
+      }
+    }
+    flush();
     return current;
   }
 
+  /// Runs [operations] (filters only, at least two) through
+  /// `image_edit_apply_chain`: one decode, every filter, one encode.
+  static Uint8List _applyFused(
+    Uint8List bytes,
+    List<EditOperation> operations,
+  ) {
+    final count = operations.length;
+    final typesPtr = calloc<Int32>(count);
+    final paramsPtr = calloc<Float>(count * chainParamCount);
+    try {
+      final types = typesPtr.asTypedList(count);
+      final params = paramsPtr.asTypedList(count * chainParamCount);
+      for (var i = 0; i < count; i++) {
+        final row = encodeChainOperation(operations[i]);
+        types[i] = row.type;
+        params.setAll(i * chainParamCount, row.params);
+      }
+      return _callNative(
+        bytes: bytes,
+        nativeCall: (inputPtr, inputSize, outputDataPtr, outputSizePtr) {
+          return NativeBindings.instance.imageEditApplyChain(
+            inputPtr,
+            inputSize,
+            typesPtr,
+            paramsPtr,
+            count,
+            outputDataPtr,
+            outputSizePtr,
+            operations.last.quality,
+          );
+        },
+      );
+    } finally {
+      calloc.free(typesPtr);
+      calloc.free(paramsPtr);
+    }
+  }
+
   /// Async version of [applyAll]. Runs the whole chain in one isolate.
+  ///
+  /// [fuseFilters] works as in [applyAll].
   ///
   /// One isolate for the chain rather than one per operation: the image
   /// bytes would otherwise be copied across isolate boundaries between
@@ -693,9 +778,14 @@ class FastImageEditor {
   static Future<Uint8List> applyAllAsync({
     required Uint8List bytes,
     required List<EditOperation> operations,
+    bool fuseFilters = false,
   }) {
     return Isolate.run(
-      () => applyAll(bytes: bytes, operations: operations),
+      () => applyAll(
+        bytes: bytes,
+        operations: operations,
+        fuseFilters: fuseFilters,
+      ),
     );
   }
 
@@ -733,12 +823,15 @@ class FastImageEditor {
   /// The batch is fail-fast: the first image that fails completes the
   /// returned future with its exception.
   ///
+  /// [fuseFilters] works as in [applyAll].
+  ///
   /// Throws [ArgumentError] if [concurrency] is not positive.
   static Future<List<Uint8List>> applyBatch({
     required List<Uint8List> images,
     required List<EditOperation> operations,
     int? concurrency,
     void Function(int completed, int total)? onProgress,
+    bool fuseFilters = false,
   }) async {
     final limit = concurrency ?? defaultBatchConcurrency;
     if (limit <= 0) {
@@ -761,7 +854,11 @@ class FastImageEditor {
         next = index + 1;
         final bytes = images[index];
         results[index] = await Isolate.run(
-          () => applyAll(bytes: bytes, operations: operations),
+          () => applyAll(
+            bytes: bytes,
+            operations: operations,
+            fuseFilters: fuseFilters,
+          ),
         );
         completed++;
         onProgress?.call(completed, total);

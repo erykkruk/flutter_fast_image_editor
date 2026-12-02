@@ -162,6 +162,60 @@ FFI_EXPORT int image_edit_grayscale(
     int quality
 );
 
+// ============================================================================
+// Filter chain
+//
+// Decodes the input once, applies op_count filters in order to the decoded
+// pixels and encodes once, instead of one decode/encode per filter. Each
+// filter gives byte-identical pixels to its single-filter function; a JPEG
+// result differs from chaining those functions only by the lossy re-encodes
+// it skips.
+//
+// op_types: op_count EDIT_OP_* values.
+// op_params: op_count * EDIT_CHAIN_PARAM_COUNT floats, one row per filter,
+//   indexed by EDIT_CHAIN_PARAM_*:
+//   VALUE: blur radius, sepia intensity, saturation/brightness/contrast
+//     factor or sharpen amount (unused for grayscale)
+//   SHARPEN_RADIUS: sharpen radius (unused otherwise)
+//   REGION_* / RADIAL_*: the region parameters described above
+// quality: JPEG quality of the single final encode. Ignored for PNG.
+//
+// Returns EDIT_ERROR_INVALID_PARAM for an unknown op type, a blur radius
+// below 1, or op_count outside 1..EDIT_CHAIN_MAX_OPS.
+// ============================================================================
+
+#define EDIT_OP_BLUR        0
+#define EDIT_OP_SEPIA       1
+#define EDIT_OP_SATURATION  2
+#define EDIT_OP_BRIGHTNESS  3
+#define EDIT_OP_CONTRAST    4
+#define EDIT_OP_SHARPEN     5
+#define EDIT_OP_GRAYSCALE   6
+
+#define EDIT_CHAIN_PARAM_VALUE          0
+#define EDIT_CHAIN_PARAM_SHARPEN_RADIUS 1
+#define EDIT_CHAIN_PARAM_REGION_TOP     2
+#define EDIT_CHAIN_PARAM_REGION_BOTTOM  3
+#define EDIT_CHAIN_PARAM_REGION_LEFT    4
+#define EDIT_CHAIN_PARAM_REGION_RIGHT   5
+#define EDIT_CHAIN_PARAM_RADIAL_CX      6
+#define EDIT_CHAIN_PARAM_RADIAL_CY      7
+#define EDIT_CHAIN_PARAM_RADIAL_RADIUS  8
+#define EDIT_CHAIN_PARAM_COUNT          9
+
+#define EDIT_CHAIN_MAX_OPS 1024
+
+FFI_EXPORT int image_edit_apply_chain(
+    const uint8_t* input_data,
+    int input_size,
+    const int32_t* op_types,
+    const float* op_params,
+    int op_count,
+    uint8_t** output_data,
+    int* output_size,
+    int quality
+);
+
 // Free native-allocated output buffer
 FFI_EXPORT void image_edit_free_buffer(uint8_t* buffer);
 

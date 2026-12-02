@@ -17,7 +17,7 @@ Native C image editing for Flutter. Blur, sepia, saturation, brightness, contras
 
 ```yaml
 dependencies:
-  fast_image_editor: ^1.1.1
+  fast_image_editor: ^1.2.0
 ```
 
 ## Quick Start
@@ -123,6 +123,36 @@ final edited = await FastImageEditor.applyAllAsync(
 Every operation is its own native decode/filter/encode round trip, so put a
 `ResizeOperation` first when there is one: everything after it then works on
 fewer pixels.
+
+#### Fused filters (one decode, one encode)
+
+Pass `fuseFilters: true` to run consecutive filters in a single native call:
+the image is decoded once, every filter runs on the decoded pixels, and the
+result is encoded once.
+
+```dart
+final edited = FastImageEditor.applyAll(
+  bytes: photo,
+  operations: vintage,
+  fuseFilters: true,
+);
+```
+
+- **Faster.** On a synthetic 12 MP JPEG on an Apple M5 Max (macOS host
+  build), four colour filters (sepia, contrast, saturation, brightness) took
+  165 ms fused instead of 505 ms (about 3x). Sepia + contrast + sharpen took
+  about 420 ms instead of 640 ms (about 1.5x), because the sharpen itself
+  dominates. Expect the same ratios, at longer times, on phones.
+- **Better JPEG quality.** The lossy re-encodes between filters are skipped.
+  Against the filters applied without any re-encode, the four-filter result
+  measured 42.5 dB PSNR fused and 41.7 dB unfused.
+- **Same pixels.** Each filter computes exactly what it computes on its own,
+  so for PNG the fused result is byte-identical.
+
+A `ResizeOperation` still decodes and encodes on its own and splits the
+filters around it into separate fused runs. Each run encodes JPEG with the
+`quality` of its last filter. `applyAllAsync` and `applyBatch` take the same
+flag. It is off by default, so existing output does not change.
 
 ### Batch Processing
 
