@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-02
+
+### Added
+
+- **Fused filter chains.** `applyAll`, `applyAllAsync` and `applyBatch` take an optional `fuseFilters` flag. With it, consecutive filters run in one native call (`image_edit_apply_chain`) that decodes once, applies every filter to the decoded pixels and encodes once. Before, every filter was its own decode and encode.
+  - Speed: a chain of four colour filters on a 12 MP JPEG is about 3x faster. Sepia + contrast + sharpen is about 1.5x faster.
+  - Quality: JPEG output skips the lossy re-encode between filters.
+  - Same pixels: each filter computes exactly what it computes on its own, so PNG output is byte-identical.
+  - A `ResizeOperation` still runs on its own and splits the chain.
+  - Off by default, so existing output does not change.
+
+### Fixed
+
+- `BrightnessOperation` docs described `factor` as a multiplier with 1.0 as "no change". It is the same additive -1.0 to 1.0 offset as `FastImageEditor.brightness`, so 0.0 is no change and 1.0 turns the image white. Behaviour is unchanged.
+- The pub.dev homepage, repository and issue tracker links (and the podspec and CONTRIBUTING links) pointed to a GitHub repository that does not exist. They now point to `erykkruk/flutter_fast_image_editor`.
+
+### Changed
+
+- The native filters share one implementation with the chain. Native tests check that the chain matches the filters one by one.
+
 ## [1.1.3] - 2026-12-02
 
 ### Changed

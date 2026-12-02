@@ -17,7 +17,7 @@ Native C image editing for Flutter. Blur, sepia, saturation, brightness, contras
 
 ```yaml
 dependencies:
-  fast_image_editor: ^1.1.1
+  fast_image_editor: ^1.2.0
 ```
 
 ## Quick Start
