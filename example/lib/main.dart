@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:fast_image_editor/fast_image_editor.dart';
+// package:material_ui needs Flutter 3.47+, so keep material.dart for older SDKs.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
