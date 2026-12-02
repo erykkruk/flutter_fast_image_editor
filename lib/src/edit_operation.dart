@@ -136,9 +136,9 @@ class SaturationOperation extends EditOperation {
       );
 }
 
-/// Scales brightness.
+/// Shifts brightness.
 class BrightnessOperation extends EditOperation {
-  /// Creates a brightness change by [factor] (1.0 leaves the image alone).
+  /// Creates a brightness shift by [factor] (0.0 leaves the image alone).
   const BrightnessOperation({
     required this.factor,
     this.region,
@@ -146,7 +146,13 @@ class BrightnessOperation extends EditOperation {
     super.quality,
   });
 
-  /// Multiplier: below 1.0 darkens, above 1.0 brightens.
+  /// Offset from -1.0 to 1.0, added to every channel as `factor * 255`:
+  /// below 0.0 darkens, above 0.0 brightens, 0.0 is no change. Values
+  /// outside the range are clamped, so 1.0 turns the image white.
+  ///
+  /// This is the same scale as [FastImageEditor.brightness]. It is not a
+  /// multiplier: unlike [ContrastOperation] and [SaturationOperation],
+  /// 1.0 is not neutral.
   final double factor;
 
   /// Rectangular region to affect. Null means the whole image.
