@@ -254,7 +254,7 @@ typedef ImageEditGrayscaleDart = int Function(
 );
 
 // ============================================================================
-// C function signatures — Filter chain
+// C function signatures: filter chain
 // ============================================================================
 
 typedef ImageEditApplyChainNative = Int32 Function(
