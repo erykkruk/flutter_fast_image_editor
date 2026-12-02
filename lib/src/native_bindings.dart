@@ -254,6 +254,32 @@ typedef ImageEditGrayscaleDart = int Function(
 );
 
 // ============================================================================
+// C function signatures — Filter chain
+// ============================================================================
+
+typedef ImageEditApplyChainNative = Int32 Function(
+  Pointer<Uint8> inputData,
+  Int32 inputSize,
+  Pointer<Int32> opTypes,
+  Pointer<Float> opParams,
+  Int32 opCount,
+  Pointer<Pointer<Uint8>> outputData,
+  Pointer<Int32> outputSize,
+  Int32 quality,
+);
+
+typedef ImageEditApplyChainDart = int Function(
+  Pointer<Uint8> inputData,
+  int inputSize,
+  Pointer<Int32> opTypes,
+  Pointer<Float> opParams,
+  int opCount,
+  Pointer<Pointer<Uint8>> outputData,
+  Pointer<Int32> outputSize,
+  int quality,
+);
+
+// ============================================================================
 // C function signatures — Memory management
 // ============================================================================
 
@@ -278,6 +304,11 @@ class NativeBindings {
   late final ImageEditSharpenDart imageEditSharpen;
   late final ImageEditGrayscaleDart imageEditGrayscale;
   late final FreeBufferDart freeBuffer;
+
+  late final ImageEditApplyChainDart imageEditApplyChain = _library
+      .lookup<NativeFunction<ImageEditApplyChainNative>>(
+          'image_edit_apply_chain')
+      .asFunction<ImageEditApplyChainDart>();
 
   NativeBindings._() {
     _library = _loadLibrary();

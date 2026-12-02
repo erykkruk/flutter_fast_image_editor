@@ -32,6 +32,7 @@ edit_images/
 │   └── src/
 │       ├── fast_image_editor_api.dart      # Main API class (FastImageEditor)
 │       ├── native_bindings.dart            # FFI typedefs + DynamicLibrary
+│       ├── chain_encoding.dart             # EditOperation -> image_edit_apply_chain rows
 │       ├── enums.dart                      # ImageFormat, EditRegion
 │       └── exceptions.dart                 # NativeEditException, NativeEditError
 ├── src/                                    # Native C code
